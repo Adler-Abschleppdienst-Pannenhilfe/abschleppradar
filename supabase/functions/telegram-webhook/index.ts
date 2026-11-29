@@ -4,7 +4,7 @@
 
 const SUPABASE_URL = "https://tgpabumwznytuplybejc.supabase.co";
 const SUPABASE_KEY = "sb_publishable_aJ8s0M0GtuVna3LgBpD9jw_rGGA7TMp"; // öffentlicher Schlüssel
-const APP_URL = "https://adler-abschleppdienst-pannenhilfe.github.io/abschleppradar/#fahrer"; // nach Domain-Umstellung: "https://abschleppradar.de/#fahrer"
+const APP_URL = "https://abschleppradar.de/#fahrer";
 
 Deno.serve(async (req) => {
   // Nur echte Anfragen von Telegram akzeptieren
