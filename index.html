@@ -1237,7 +1237,7 @@ async function loadDriver(){
   if(inv && (!data || !data.approved)){
     const { data:f } = await sb.rpc("redeem_invite", { p_code: inv });
     pendingInvite=null; store.del("ar_invite"); $("inviteBanner").style.display="none";
-    if(f){ toast("✅ Willkommen bei AbschleppRadar – Ihr Konto ist freigeschaltet"); return loadDriver(); }
+    if(f){ await loadDriver(); return showWelcome(f); }
   }
   if(!data){
     const md=user.user_metadata||{};
@@ -1425,8 +1425,26 @@ async function loadRequests(){
   myOffers = Object.fromEntries((ao||[]).map(o=>[o.request_id,o]));
   const before = new Set(requests.map(r=>r.id));
   const fresh = liste.filter(r=>r.status==="neu" && !before.has(r.id));
+  // Aufträge, die vorher schon mir gehörten – um eine neue Annahme zu erkennen
+  const vorherMeine = new Set(requests.filter(r=>r.status==="angenommen" && r.accepted_by===user.id).map(r=>r.id));
   requests = liste; renderDriver();
   if(before.size && fresh.length && driver.status!=="offline"){ const pos=me||KREFELD; const near=fresh.filter(r=>dist(pos,[r.lat,r.lng])<=driver.radius_km); if(near.length){ toast(`🔔 Neuer Auftrag: ${P[near[0].probleme[0]].t} in ${near[0].ort||"der Nähe"}`); try{ navigator.vibrate && navigator.vibrate([200,100,200]); }catch(e){} } }
+
+  // Der Kunde hat gerade ein Angebot von mir angenommen
+  const neuMeine = liste.filter(r=>r.status==="angenommen" && r.accepted_by===user.id && !vorherMeine.has(r.id));
+  if(before.size && neuMeine.length){
+    toast(`✅ Angebot angenommen – Auftrag Nr. ${neuMeine[0].nr} gehört Ihnen`);
+    try{ navigator.vibrate && navigator.vibrate([200,100,200,100,400]); }catch(e){}
+  }
+
+  // Offenes Detail aktuell halten, aber nur wenn sich wirklich etwas geändert hat –
+  // sonst würde eine gerade eingetippte Preisangabe überschrieben.
+  if(openReqId){
+    const cur = liste.find(r=>r.id===openReqId);
+    if(!cur){ closeSheet(); toast("Diese Anfrage ist nicht mehr verfügbar."); }
+    else if(cur.status==="angenommen" && cur.accepted_by!==user.id){ closeSheet(); toast("Dieser Auftrag wurde bereits vergeben."); }
+    else if(reqSig(cur)!==openReqSig){ openReq(openReqId); }
+  }
 }
 
 function renderDriver(fitOnly){
@@ -1475,8 +1493,14 @@ function rows(r){
   if(r.ziel) out.push(["Ziel", r.ziel + (r.ziel_km!=null ? ` (ca. ${Math.round(r.ziel_km)} km Fahrstrecke)` : "")]); out.push(["Wann",whenTxt(r)]); if(r.notiz) out.push(["Info",r.notiz]);
   return out.map(x=>`<div><span>${esc(x[0])}</span><span>${esc(x[1])}</span></div>`).join("");
 }
+// Welche Anfrage gerade im Detail offen ist – damit sie neu gezeichnet wird,
+// sobald sich ihr Zustand ändert (z. B. der Kunde nimmt das Angebot an).
+let openReqId=null, openReqSig="";
+function reqSig(r){ return r.status+"|"+(r.accepted_by||""); }
+
 async function openReq(id){
   const r=requests.find(x=>x.id===id); if(!r) return;
+  openReqId=id; openReqSig=reqSig(r);
   const d=dist(me||KREFELD,[r.lat,r.lng]);
   const routeKunde=`https://www.google.com/maps/dir/?api=1&destination=${r.lat},${r.lng}`;
   const routeZiel = r.ziel ? `https://www.google.com/maps/dir/?api=1&origin=${r.lat},${r.lng}&destination=${encodeURIComponent(r.ziel)}` : "";
@@ -1524,7 +1548,24 @@ async function openReq(id){
    : (isWS(r) ? actionWerkstatt : r.wann==="termin" ? actionTermin : actionSofort)}`;
   $("sheet").classList.add("open");
 }
-function closeSheet(){ $("sheet").classList.remove("open"); }
+function closeSheet(){ $("sheet").classList.remove("open"); openReqId=null; openReqSig=""; }
+
+// Freischaltung ist der wichtigste Moment für einen neuen Partnerbetrieb.
+// Deshalb eine Seite, die stehen bleibt, bis sie weggeklickt wird – ein kurz
+// eingeblendeter Hinweis wird übersehen.
+function showWelcome(firma){
+  $("sheetIn").innerHTML = `<h2>✅ Ihr Konto ist freigeschaltet</h2>
+  <div class="card summary"><div><span>Betrieb</span><span><b>${esc(firma)}</b></span></div></div>
+  <div class="info"><span>👋</span><span>Willkommen bei AbschleppRadar. Ab sofort sehen Sie Anfragen aus Ihrer Umgebung und können Angebote abgeben.</span></div>
+  <p style="margin:16px 0 8px"><b>Drei Dinge, damit Sie keine Anfrage verpassen:</b></p>
+  <ol style="margin:0 0 16px 20px;padding:0;line-height:1.75">
+    <li><b>Öffnungszeiten eintragen.</b> Sie werden nur benachrichtigt, solange Ihr Betrieb geöffnet hat.</li>
+    <li><b>Benachrichtigungen erlauben</b>, wenn Ihr Browser danach fragt.</li>
+    <li><b>Telegram verbinden.</b> So erreichen Sie Aufträge auch dann, wenn die Seite nicht offen ist.</li>
+  </ol>
+  <button class="btn" onclick="closeSheet()">Zu meinem Bereich</button>`;
+  $("sheet").classList.add("open");
+}
 let myRatings=null;
 async function loadMyRatings(){
   const { data } = await sb.rpc("my_bewertungen"); myRatings=data;
