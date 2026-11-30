@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict oglJonFDqFUXkae2uROat6ObdlXbSVU71z5cnVRPhVek3XoVh5iIKw3nwCvQMy8
+\restrict y32Ci9lXZHEIznCpVMX0U76eDKXyHORWqCx9XZagatd8o7WnnBtSmpIUlQmZ6wt
 
 -- Dumped from database version 17.11
 -- Dumped by pg_dump version 17.12 (Debian 17.12-1.pgdg13+1)
@@ -3390,11 +3390,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON T
 -- PostgreSQL database dump complete
 --
 
-\unrestrict oglJonFDqFUXkae2uROat6ObdlXbSVU71z5cnVRPhVek3XoVh5iIKw3nwCvQMy8
+\unrestrict y32Ci9lXZHEIznCpVMX0U76eDKXyHORWqCx9XZagatd8o7WnnBtSmpIUlQmZ6wt
 
 
 -- ===================================================
--- Cron-Jobs (Stand 2026-11-26)
+-- Cron-Jobs (Stand 2026-11-30)
 -- ===================================================
 -- 21 | abschleppradar-loeschung | 0 3 * * * | t |  delete from public.requests where created_at < now() - interval '6 months' 
 -- 22 | abschleppradar-exklusiv | * * * * * | t | select public.release_exclusive()
