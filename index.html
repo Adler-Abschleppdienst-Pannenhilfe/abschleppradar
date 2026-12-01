@@ -477,6 +477,18 @@ footer .fcity{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);fo
     <div class="msg" id="zMsg"></div>
     <button class="btn small" id="zSave" onclick="saveZeiten(this)">Zeiten speichern</button>
   </div>
+  <div class="card" id="urlaubBox" style="margin-top:10px">
+    <b>🌴 Urlaub / Betriebsruhe</b>
+    <div class="info" id="uAktiv" style="display:none;margin-top:8px"></div>
+    <p class="hint" style="margin:6px 0 0">In diesem Zeitraum bekommen Sie <b>keine Benachrichtigungen</b> und auch keine Direktanfrage über Ihren Firmen-Link. Danach läuft alles von selbst weiter – Sie müssen nichts zurückstellen.</p>
+    <div class="row">
+      <div><label for="uVon">von</label><input id="uVon" type="date"></div>
+      <div><label for="uBis">bis</label><input id="uBis" type="date"></div>
+    </div>
+    <div class="msg" id="uMsg"></div>
+    <button class="btn small" id="uSave" onclick="saveUrlaub(this)">Betriebsruhe eintragen</button>
+    <button class="linkbtn" id="uClear" style="display:none;margin-top:8px" onclick="clearUrlaub(this)">Betriebsruhe beenden</button>
+  </div>
   <div class="card" id="betriebBox" style="margin-top:10px">
     <b>🏢 Ihre Betriebsdaten</b>
     <p class="hint" style="margin:6px 0 0">Diesen Namen und diese Nummer bekommt der Kunde, sobald er Ihr Angebot angenommen hat. Bitte aktuell halten.</p>
@@ -1337,7 +1349,7 @@ function startDriver(){
   $("fHello").textContent = driver.firma;
   renderTelegram(); renderFirmLink(); loadMyRatings(); renderPush(); loadMyQr();
   $("rad").value = driver.radius_km; $("radVal").textContent = driver.radius_km+" km";
-  fillZeiten(); fillBetrieb();
+  fillZeiten(); fillUrlaub(); fillBetrieb();
   me = (driver.lat!=null && driver.lng!=null) ? [driver.lat, driver.lng] : null;
   if(driver.status==="offline") setStatus("verfuegbar");
   startGps(); loadRequests();
@@ -1424,6 +1436,53 @@ async function saveZeiten(btn){
 // Firmenname und Telefon konnte ein Partner bisher nirgends aendern – bei Umzug
 // oder neuer Nummer musste er anrufen. Mehr als diese zwei Felder darf er nicht:
 // approved und pro sind auf Spaltenebene gesperrt.
+// Urlaub/Betriebsruhe: ohne das muesste ein Betrieb vor der Abfahrt auf
+// "Offline" stellen und nach der Rueckkehr daran denken, es zurueckzustellen.
+// Wer das vergisst, bekommt wochenlang keine Auftraege und haelt die Plattform
+// fuer kaputt. Mit Datum endet die Ruhe von selbst.
+function heuteBerlin(){ return new Date().toLocaleDateString("sv-SE", { timeZone:"Europe/Berlin" }); }
+function dmy(iso){ const t=String(iso).slice(0,10).split("-"); return t.length===3 ? `${t[2]}.${t[1]}.${t[0]}` : iso; }
+function imUrlaub(){
+  if(!driver.urlaub_von || !driver.urlaub_bis) return false;
+  const h=heuteBerlin();
+  return String(driver.urlaub_von).slice(0,10) <= h && h <= String(driver.urlaub_bis).slice(0,10);
+}
+function fillUrlaub(){
+  const h=heuteBerlin();
+  $("uVon").min=h; $("uBis").min=h;
+  const von=driver.urlaub_von ? String(driver.urlaub_von).slice(0,10) : "";
+  const bis=driver.urlaub_bis ? String(driver.urlaub_bis).slice(0,10) : "";
+  $("uVon").value=von; $("uBis").value=bis;
+  $("uClear").style.display = (von && bis) ? "block" : "none";
+  const box=$("uAktiv");
+  if(imUrlaub()){
+    box.innerHTML=`<span>🌴</span><span><b>Betriebsruhe läuft</b> – bis einschließlich ${dmy(bis)} erhalten Sie keine Aufträge.</span>`;
+    box.style.display="flex";
+  } else if(von && bis){
+    box.innerHTML=`<span>🗓️</span><span>Betriebsruhe eingetragen: <b>${dmy(von)} – ${dmy(bis)}</b>.</span>`;
+    box.style.display="flex";
+  } else box.style.display="none";
+}
+async function saveUrlaub(btn){
+  const von=$("uVon").value, bis=$("uBis").value;
+  if(!von || !bis) return msg("uMsg","Bitte Anfang und Ende angeben.");
+  if(bis < von) return msg("uMsg","Das Ende darf nicht vor dem Anfang liegen.");
+  if(bis < heuteBerlin()) return msg("uMsg","Das Ende liegt in der Vergangenheit.");
+  btn.disabled=true;
+  const { error } = await sb.rpc("set_urlaub", { p_von:von, p_bis:bis });
+  btn.disabled=false;
+  if(error) return msg("uMsg", errText(error));
+  msg("uMsg",""); driver.urlaub_von=von; driver.urlaub_bis=bis; fillUrlaub();
+  toast("Betriebsruhe gespeichert ✅");
+}
+async function clearUrlaub(btn){
+  btn.disabled=true;
+  const { error } = await sb.rpc("set_urlaub", { p_von:null, p_bis:null });
+  btn.disabled=false;
+  if(error) return msg("uMsg", errText(error));
+  msg("uMsg",""); driver.urlaub_von=null; driver.urlaub_bis=null; fillUrlaub();
+  toast("Betriebsruhe beendet ✅");
+}
 function fillBetrieb(){ $("bFirma").value = driver.firma || ""; $("bTel").value = driver.tel || ""; }
 async function saveBetrieb(btn){
   const firma = $("bFirma").value.trim(), tel = $("bTel").value.trim();
