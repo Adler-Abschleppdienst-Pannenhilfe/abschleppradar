@@ -477,6 +477,14 @@ footer .fcity{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);fo
     <div class="msg" id="zMsg"></div>
     <button class="btn small" id="zSave" onclick="saveZeiten(this)">Zeiten speichern</button>
   </div>
+  <div class="card" id="betriebBox" style="margin-top:10px">
+    <b>🏢 Ihre Betriebsdaten</b>
+    <p class="hint" style="margin:6px 0 0">Diesen Namen und diese Nummer bekommt der Kunde, sobald er Ihr Angebot angenommen hat. Bitte aktuell halten.</p>
+    <label for="bFirma">Firmenname</label><input id="bFirma" maxlength="120" placeholder="z. B. Auto Transport Adler">
+    <label for="bTel">Telefon</label><input id="bTel" type="tel" maxlength="40" placeholder="z. B. 0162 4340038">
+    <div class="msg" id="bMsg"></div>
+    <button class="btn small" id="bSave" onclick="saveBetrieb(this)">Daten speichern</button>
+  </div>
   <label>Einsatz-Umkreis</label>
   <div class="radius-row"><input type="range" id="rad" min="5" max="150" step="5" value="30"><b id="radVal">30 km</b></div>
   <div id="map"></div>
@@ -819,7 +827,7 @@ footer .fcity{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);fo
 </footer>
 </div>
 
-<div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div class="inner" id="sheetIn"></div></div>
+<div class="sheet" id="sheet" onclick="if(event.target===this && !sheetLocked)closeSheet()"><div class="inner" id="sheetIn"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -899,6 +907,11 @@ async function installApp(){
 // ================= Konfiguration =================
 const SUPABASE_URL = "https://tgpabumwznytuplybejc.supabase.co";
 const SUPABASE_KEY = "sb_publishable_aJ8s0M0GtuVna3LgBpD9jw_rGGA7TMp";
+// Der Bestaetigungslink aus der E-Mail haengt Sitzung bzw. Fehler als #-Teil an
+// die Adresse. Das muss gelesen werden, BEVOR supabase-js den #-Teil entfernt.
+const AUTH_HASH = location.hash || "";
+const AUTH_NEU  = /[#&]access_token=/.test(AUTH_HASH) && /[#&]type=(signup|invite|email_change)/.test(AUTH_HASH);
+const AUTH_ERR  = /[#&]error(_code|_description)?=/.test(AUTH_HASH) ? new URLSearchParams(AUTH_HASH.replace(/^#/,"")) : null;
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const PROBS = [["abschleppen","🚛","Abschleppen"],["starthilfe","🔋","Starthilfe"],["reifen","🛞","Reifenwechsel"],["schluessel","🔑","Ausgesperrt"],["kraftstoff","⛽","Kein Kraftstoff"],["unfall","⚠️","Unfall"],["sonstiges","🔧","Sonstiges"]];
@@ -1324,7 +1337,7 @@ function startDriver(){
   $("fHello").textContent = driver.firma;
   renderTelegram(); renderFirmLink(); loadMyRatings(); renderPush(); loadMyQr();
   $("rad").value = driver.radius_km; $("radVal").textContent = driver.radius_km+" km";
-  fillZeiten();
+  fillZeiten(); fillBetrieb();
   me = (driver.lat!=null && driver.lng!=null) ? [driver.lat, driver.lng] : null;
   if(driver.status==="offline") setStatus("verfuegbar");
   startGps(); loadRequests();
@@ -1407,6 +1420,23 @@ async function saveZeiten(btn){
   msg("zMsg","");
   Object.assign(driver, { notdienst_24h:r24, oeffnung_von:r24?null:$("zVon").value, oeffnung_bis:r24?null:$("zBis").value, offen_sa:$("zSa").checked, offen_so:$("zSo").checked });
   toast("Zeiten gespeichert ✅");
+}
+// Firmenname und Telefon konnte ein Partner bisher nirgends aendern – bei Umzug
+// oder neuer Nummer musste er anrufen. Mehr als diese zwei Felder darf er nicht:
+// approved und pro sind auf Spaltenebene gesperrt.
+function fillBetrieb(){ $("bFirma").value = driver.firma || ""; $("bTel").value = driver.tel || ""; }
+async function saveBetrieb(btn){
+  const firma = $("bFirma").value.trim(), tel = $("bTel").value.trim();
+  if(firma.length<2 || firma.length>120) return msg("bMsg","Bitte einen Firmennamen mit 2 bis 120 Zeichen angeben.");
+  if(tel.replace(/\D/g,"").length<6) return msg("bMsg","Bitte eine gültige Telefonnummer angeben.");
+  if(firma===driver.firma && tel===driver.tel) return msg("bMsg","Es wurde nichts geändert.");
+  btn.disabled=true;
+  const { error } = await sb.from("drivers").update({ firma, tel }).eq("id", user.id);
+  btn.disabled=false;
+  if(error) return msg("bMsg", errText(error));
+  msg("bMsg","");
+  driver.firma=firma; driver.tel=tel; $("fHello").textContent=firma;
+  toast("Betriebsdaten gespeichert ✅");
 }
 let radTimer=null;
 $("rad").oninput = e => { driver.radius_km=+e.target.value; $("radVal").textContent=driver.radius_km+" km"; renderDriver(true);
@@ -1496,6 +1526,9 @@ function rows(r){
 // Welche Anfrage gerade im Detail offen ist – damit sie neu gezeichnet wird,
 // sobald sich ihr Zustand ändert (z. B. der Kunde nimmt das Angebot an).
 let openReqId=null, openReqSig="";
+// Manche Blaetter duerfen nicht durch einen Klick daneben verschwinden
+// (die Freischaltung ist der wichtigste Moment fuer einen neuen Partner).
+let sheetLocked=false;
 function reqSig(r){ return r.status+"|"+(r.accepted_by||""); }
 
 async function openReq(id){
@@ -1548,7 +1581,7 @@ async function openReq(id){
    : (isWS(r) ? actionWerkstatt : r.wann==="termin" ? actionTermin : actionSofort)}`;
   $("sheet").classList.add("open");
 }
-function closeSheet(){ $("sheet").classList.remove("open"); openReqId=null; openReqSig=""; }
+function closeSheet(){ $("sheet").classList.remove("open"); openReqId=null; openReqSig=""; sheetLocked=false; }
 
 // Freischaltung ist der wichtigste Moment für einen neuen Partnerbetrieb.
 // Deshalb eine Seite, die stehen bleibt, bis sie weggeklickt wird – ein kurz
@@ -1564,6 +1597,7 @@ function showWelcome(firma){
     <li><b>Telegram verbinden.</b> So erreichen Sie Aufträge auch dann, wenn die Seite nicht offen ist.</li>
   </ol>
   <button class="btn" onclick="closeSheet()">Zu meinem Bereich</button>`;
+  sheetLocked=true;
   $("sheet").classList.add("open");
 }
 let myRatings=null;
@@ -2228,8 +2262,30 @@ function route(h){
 }
 document.addEventListener("click", e=>{ const a=e.target.closest('a[href^="#"]'); if(!a) return; e.preventDefault(); route(a.getAttribute("href")); });
 window.addEventListener("hashchange", ()=>route(location.hash));
-route(location.hash);
-sb.auth.onAuthStateChange((evt)=>{ if(evt==="SIGNED_OUT"){ stopDriver(); } if(evt==="PASSWORD_RECOVERY"){ pwMode={ type:"session" }; go("newpw"); } });
+// Ein abgelaufener oder schon benutzter Bestaetigungslink fuehrte bisher wortlos
+// auf die Kundenseite – der Betrieb stand davor und wusste nicht, was los ist.
+if(AUTH_ERR){
+  const code = AUTH_ERR.get("error_code") || "";
+  history.replaceState(null, "", location.pathname);
+  go("login");
+  msg("aMsg", code==="otp_expired"
+    ? "Dieser Bestätigungslink ist abgelaufen oder wurde bereits benutzt. Ihr Konto besteht aber – bitte melden Sie sich hier mit Ihrer E-Mail-Adresse und Ihrem Passwort an."
+    : "Der Link konnte nicht geöffnet werden. Bitte melden Sie sich mit Ihrer E-Mail-Adresse und Ihrem Passwort an.");
+} else route(location.hash);
+
+let authJump = AUTH_NEU;
+sb.auth.onAuthStateChange((evt)=>{
+  if(evt==="SIGNED_OUT"){ stopDriver(); }
+  if(evt==="PASSWORD_RECOVERY"){ authJump=false; pwMode={ type:"session" }; go("newpw"); }
+  // Nach dem Klick auf den Bestaetigungslink landete man auf der Kundenseite und
+  // musste selbst auf "Fuer Betriebe" kommen. Jetzt geht es direkt weiter – dort
+  // wird die Einladung eingeloest und die Freischaltung angezeigt.
+  if(authJump && (evt==="SIGNED_IN" || evt==="INITIAL_SESSION")){
+    authJump=false;
+    history.replaceState(null, "", location.pathname);
+    openDriver();
+  }
+});
 </script>
 </body>
 </html>
